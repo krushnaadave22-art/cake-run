@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cake Run</title>
+<meta name="claude:search" content="A mobile driving game where you deliver a three-tier wedding cake without toppling it. Steer by dragging and use gas and brake pedals to get past traffic and speed bumps before the guests arrive.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html,body{margin:0;height:100%;overflow:hidden;background:#5f9e58;color:#3b2340;font-family:"Trebuchet MS",sans-serif;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#app{position:relative;height:100%;margin:auto;display:flex;flex-direction:column}
+canvas{flex:1;min-height:0;width:100%}
+#pad{width:100%;max-width:560px;margin:auto;box-sizing:border-box;display:flex;gap:8px;padding:8px;background:#3b2340}
+#pad>*{height:96px;border:0;border-radius:18px;display:flex;align-items:center;justify-content:center;font:bold 17px "Trebuchet MS",sans-serif;touch-action:none}
+#wheel{flex:2;background:#fde9ef;color:#3b2340}
+#brake{flex:1;background:#e4576b;color:#fff}#gas{flex:1;background:#2f8f6b;color:#fff}
+#card{position:absolute;inset:0;background:#3b2340e6;color:#fff;display:flex;flex-direction:column;justify-content:center;padding:28px;text-align:center;line-height:1.5}
+#go{font:bold 19px "Trebuchet MS",sans-serif;padding:16px;border:0;border-radius:40px;background:#ffd166;color:#3b2340}
+#card>*{width:100%;max-width:420px;margin-left:auto;margin-right:auto}
+#mute{position:absolute;right:8px;top:60px;border:0;border-radius:12px;padding:10px;background:#fffffff0;color:#3b2340;font:bold 14px "Trebuchet MS",sans-serif}
+@media (hover:hover) and (pointer:fine){#pad{display:none}}
+</style>
+</head>
+<body>
+<div id="app">
+<canvas id="c"></canvas>
+<button id="mute">Sound on</button>
+<div id="pad"><div id="wheel">◀ drag to steer ▶</div><button id="brake">Brake</button><button id="gas">Gas</button></div>
+<div id="card"><h1 id="h">Cake Run</h1><p id="p">Get the wedding cake to the party on time. Sharp turns, hard braking and fast speed bumps make it topple.<br><br>Watch the wobble meter. Be smooth.<br><small>Keyboard: arrows or WASD to drive, Enter to start.</small></p><button id="go">Start driving</button></div>
+</div>
+<script>
+const $=i=>document.getElementById(i),c=$('c'),g=c.getContext('2d');
+let W,H,S,play=false,level=1,x,vx,v,d,time,tiers,cake,steer=0,gas=false,brake=false,cars,bumps,safe,x0=null,goal;
+function size(){const r=devicePixelRatio||1;W=c.clientWidth;H=c.clientHeight;c.width=W*r;c.height=H*r;g.setTransform(r,0,0,r,0,0);S=Math.min(W/18,H/30)}
+addEventListener('resize',size);size();
+const road=y=>5*Math.sin(y/45)+2*Math.sin(y/23);
+let au,eng,vol,muted=false,hint=0;
+const desk=matchMedia('(hover:hover) and (pointer:fine)').matches;
+function audio(){
+ try{if(!au){au=new AudioContext();eng=au.createOscillator();vol=au.createGain();eng.type='triangle';vol.gain.value=0;eng.connect(vol).connect(au.destination);eng.start()}au.resume()}catch(e){}
+}
+function beep(f,to,len,type='square',at=0){
+ if(!au||muted)return;const o=au.createOscillator(),a=au.createGain(),t=au.currentTime+at;
+ o.type=type;o.frequency.setValueAtTime(f,t);o.frequency.exponentialRampToValueAtTime(to,t+len);
+ a.gain.setValueAtTime(.2,t);a.gain.exponentialRampToValueAtTime(.001,t+len);o.connect(a).connect(au.destination);o.start(t);o.stop(t+len)
+}
+$('mute').onclick=e=>{muted=!muted;e.target.textContent=muted?'Sound off':'Sound on';e.target.blur()};
+function start(){
+ audio();hint=6;
+ goal=700+level*200;d=0;x=road(0)+2.5;vx=v=steer=0;tiers=3;safe=0;gas=brake=false;time=goal/13+12;
+ cake={x:0,y:0,vx:0,vy:0};cars=[];bumps=[];
+ for(let y=80;y<goal-40;y+=Math.max(28,60-level*5)+Math.random()*30)cars.push({y,lane:Math.random()<.5?-2.8:2.8,v:4+Math.random()*4,col:['#e4576b','#3d7edb','#ffd166','#8e6cc0'][y%4|0]});
+ for(let y=200;y<goal-60;y+=230)bumps.push({y,hit:false});
+ $('card').style.display='none';play=true
+}
+$('go').onclick=start;
+function end(win){
+ play=false;if(win)[523,659,784].forEach((f,i)=>beep(f,f,.25,'triangle',i*.15));
+ $('h').textContent=win?'Delivered!':'Delivery failed';
+ $('p').textContent=win?tiers+' of 3 tiers intact, '+Math.ceil(time)+' s to spare. Tip: ₹'+(tiers*200+Math.ceil(time)*10):tiers?'The guests gave up waiting.':'The cake is all over the back seat.';
+ $('go').textContent=win?'Next delivery':'Try again';if(win)level++;
+ $('card').style.display='flex'
+}
+function drop(){
+ if(safe>0)return;tiers--;safe=2;beep(220,50,.4,'sawtooth');cake={x:0,y:0,vx:0,vy:0};
+ if(navigator.vibrate)navigator.vibrate(200);if(!tiers)end(false)
+}
+const w=$('wheel');
+w.onpointerdown=e=>{w.setPointerCapture(e.pointerId);x0=e.clientX};
+w.onpointermove=e=>{if(x0!==null)steer=Math.max(-1,Math.min(1,(e.clientX-x0)/35))};
+w.onpointerup=w.onpointercancel=()=>{x0=null;steer=0};
+for(const [id,f] of [['gas',a=>gas=a],['brake',a=>brake=a]]){
+ const b=$(id);b.onpointerdown=e=>{b.setPointerCapture(e.pointerId);f(true)};
+ b.onpointerup=b.onpointercancel=()=>f(false);b.oncontextmenu=e=>e.preventDefault()
+}
+const held={};
+function keys(e,on){
+ const k={w:'ArrowUp',a:'ArrowLeft',s:'ArrowDown',d:'ArrowRight'}[e.key.toLowerCase()]||e.key;
+ if(k.startsWith('Arrow'))e.preventDefault();
+ if(on&&!play&&k==='Enter'){e.preventDefault();return start()}
+ held[k]=on;gas=!!held.ArrowUp;brake=!!held.ArrowDown;steer=(held.ArrowRight?.6:0)-(held.ArrowLeft?.6:0)}
+onkeydown=e=>keys(e,true);onkeyup=e=>keys(e,false);
+function step(dt){
+ const old=v,off=Math.abs(x-road(d))>5;
+ v=Math.max(0,Math.min(off?9:26,v+(brake?-9:gas?4.5:-1)*dt));
+ const ax=(steer*Math.max(7,v*.45)-vx)*9;vx+=ax*dt;x+=vx*dt;d+=v*dt;time-=dt;safe-=dt;
+ const ay=(v-old)/dt;
+ for(const [k,a] of [['x',-ax/100],['y',ay/12]]){const vk='v'+k;cake[vk]+=(40*(a-cake[k])-5*cake[vk])*dt;cake[k]+=cake[vk]*dt}
+ if(off&&v>2)cake.vx+=(Math.random()-.5)*v*dt*5;
+ for(const b of bumps)if(!b.hit&&d>=b.y){b.hit=true;beep(110,60,.15,'sine');if(v>9)cake.vy+=(v-10)*.25}
+ for(const o of cars){
+  o.y+=o.v*dt;
+  if(Math.abs(o.y-d)<3.6&&Math.abs(road(o.y)+o.lane-x)<1.9&&safe<=0){v*=.4;drop();if(!play)return}
+ }
+ if(Math.hypot(cake.x,cake.y)>1){drop();if(!play)return}
+ if(d>=goal)end(true);else if(time<=0)end(false)
+}
+const box=(px,py,wd,ht,col,r=6)=>{g.fillStyle=col;g.beginPath();g.roundRect?g.roundRect(px,py,wd,ht,r):g.rect(px,py,wd,ht);g.fill()};
+function car(px,py,col){
+ box(px-S,py-1.9*S,2*S,3.8*S,col,S*.6);box(px-.7*S,py-.8*S,1.4*S,1.8*S,'#cfe8ff',S*.3);box(px-.7*S,py-.4*S,1.4*S,S,col,3)
+}
+function draw(){
+ const cy=H*.72,X=m=>W/2+(m-road(d))*S*.6+(m-x)*S*.4,Y=y=>cy-(y-d)*S;
+ g.fillStyle='#5f9e58';g.fillRect(0,0,W,H);
+ for(let y=Math.floor(d/2)*2-16;y<d+H/S+4;y+=2){
+  const px=X(road(y));
+  g.fillStyle='#55555f';g.fillRect(px-5.6*S,Y(y+2),11.2*S,2*S+1);
+  if(y%6===0){g.fillStyle='#fff';g.fillRect(px-2,Y(y+2),4,2*S)}
+  if(y%14===0){for(let k=7.5;k*S<W/2+90;k+=6)for(const s of [-k,k]){g.fillStyle='#2f6b3d';g.beginPath();g.arc(px+s*S,Y(y),1.2*S,0,7);g.fill()}}
+ }
+ for(const b of bumps)box(X(road(b.y))-5.6*S,Y(b.y)-.5*S,11.2*S,S,'#ffd166');
+ if(goal-d<H/S)box(X(road(goal))-5.6*S,Y(goal),11.2*S,S,'#ff8fb1');
+ for(const o of cars)if(Math.abs(o.y-d)<H/S)car(X(road(o.y)+o.lane),Y(o.y),o.col);
+ if(safe<=0||Math.floor(safe*8)%2)car(X(x),cy,'#fff');
+ // status and cake
+ box(8,8,W-16,44,'#fffffff0',12);g.fillStyle='#3b2340';g.font='bold 15px Trebuchet MS';g.textAlign='left';
+ g.fillText(Math.ceil(time)+' s',20,35);g.fillText(Math.max(0,Math.ceil(goal-d))+' m to go',82,35);g.textAlign='right';g.fillText(Math.round(v*3.6)+' km/h',W-20,35);
+ if(play&&hint>0){box(W/2-150,H*.36,300,44,'#3b2340e6',12);g.fillStyle='#fff';g.textAlign='center';g.fillText(desk?'↑ gas, ↓ brake, ← → steer':'Hold Gas, then drag the pad to steer',W/2,H*.36+28)}
+ const m=Math.hypot(cake.x,cake.y),bx=58,by=128;
+ box(8,60,100,112,'#fffffff0',12);
+ for(let i=0;i<tiers;i++)box(bx-32+i*9+cake.x*i*16,by-i*22+cake.y*i*4,64-i*18,21,['#f7a8c0','#fde9ef','#ffc6d9'][i],4);
+ box(18,156,80,8,'#ddd',4);box(18,156,80*Math.min(1,m),8,m>.7?'#e4576b':'#2f8f6b',4)
+}
+let last=0;
+function loop(t){const dt=Math.min(.033,(t-last)/1000||0);last=t;if(play&&dt){hint-=dt;step(dt)}if(vol){vol.gain.value=play&&!muted?.05:0;eng.frequency.value=55+v*5}draw();requestAnimationFrame(loop)}
+x=2.5;d=v=0;goal=900;time=80;tiers=3;safe=0;cars=[];bumps=[];cake={x:0,y:0};requestAnimationFrame(loop);
+</script>
+</body>
+</html>
