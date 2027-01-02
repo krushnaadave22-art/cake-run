@@ -30,8 +30,8 @@ canvas{flex:1;min-height:0;width:100%}
 </div>
 <script>
 const $=i=>document.getElementById(i),c=$('c'),g=c.getContext('2d');
-let W,H,S,play=false,level=1,x,vx,v,d,time,tiers,cake,steer=0,gas=false,brake=false,cars,bumps,safe,x0=null,goal;
-function size(){const r=devicePixelRatio||1;W=c.clientWidth;H=c.clientHeight;c.width=W*r;c.height=H*r;g.setTransform(r,0,0,r,0,0);S=Math.min(W/18,H/30)}
+let W,H,S,play=false,level=1,x,vx,v,d,time,tiers,cake,steer=0,stars=0,gas=false,brake=false,cars,bumps,safe,x0=null,goal;
+function size(){const r=Math.min(1.5,devicePixelRatio||1);W=c.clientWidth;H=c.clientHeight;c.width=W*r;c.height=H*r;g.setTransform(r,0,0,r,0,0);S=Math.min(W/18,H/30)}
 addEventListener('resize',size);size();
 const road=y=>5*Math.sin(y/45)+2*Math.sin(y/23);
 let au,eng,vol,muted=false,hint=0;
@@ -54,15 +54,18 @@ function start(){
  $('card').style.display='none';play=true
 }
 $('go').onclick=start;
+try{level=Math.max(1,parseInt(localStorage.getItem('cakeLevel'))||1);stars=+localStorage.getItem('cakeStars')||0}catch(e){}
+function label(){$('go').textContent='Start level '+level}
 function end(win){
  play=false;if(win)[523,659,784].forEach((f,i)=>beep(f,f,.25,'triangle',i*.15));
  $('h').textContent=win?'Delivered!':'Delivery failed';
  $('p').textContent=win?tiers+' of 3 tiers intact, '+Math.ceil(time)+' s to spare. Tip: ₹'+(tiers*200+Math.ceil(time)*10):tiers?'The guests gave up waiting.':'The cake is all over the back seat.';
- $('go').textContent=win?'Next delivery':'Try again';if(win)level++;
+ if(win){stars+=tiers;level++;$('h').textContent='★'.repeat(tiers)+'☆'.repeat(3-tiers);$('p').textContent+='. Total stars: '+stars+'.';try{localStorage.setItem('cakeLevel',level);localStorage.setItem('cakeStars',stars)}catch(e){}}
+ label();if(!win)$('go').textContent='Retry level '+level;
  $('card').style.display='flex'
 }
 function drop(){
- if(safe>0)return;tiers--;safe=2;beep(220,50,.4,'sawtooth');cake={x:0,y:0,vx:0,vy:0};
+ if(safe>0)return;tiers--;safe=2;for(let i=0;i<40;i++)puff(x,d,['#f7a8c0','#fff','#c81e3c'][i%3],1,Math.random()*12-6,v+Math.random()*12-6,.2);beep(220,50,.4,'sawtooth');cake={x:0,y:0,vx:0,vy:0};
  if(navigator.vibrate)navigator.vibrate(200);if(!tiers)end(false)
 }
 const w=$('wheel');
@@ -96,25 +99,75 @@ function step(dt){
  if(d>=goal)end(true);else if(time<=0)end(false)
 }
 const box=(px,py,wd,ht,col,r=6)=>{g.fillStyle=col;g.beginPath();g.roundRect?g.roundRect(px,py,wd,ht,r):g.rect(px,py,wd,ht);g.fill()};
-function car(px,py,col){
- box(px-S,py-1.9*S,2*S,3.8*S,col,S*.6);box(px-.7*S,py-.8*S,1.4*S,1.8*S,'#cfe8ff',S*.3);box(px-.7*S,py-.4*S,1.4*S,S,col,3)
+const dot=(px,py,r,col)=>{g.fillStyle=col;g.beginPath();g.arc(px,py,r,0,7);g.fill()};
+// procedural height map, lit through its normals, baked into a tiling texture
+function tex(rgb,bump){
+ const n=128,c=document.createElement('canvas');c.width=c.height=n;const q=c.getContext('2d'),im=q.createImageData(n,n),h=[];
+ for(let i=0;i<n*n;i++)h[i]=Math.random();
+ const at=(x,y)=>h[((y+n)%n)*n+(x+n)%n],sm=(x,y)=>(at(x,y)*2+at(x+1,y)+at(x-1,y)+at(x,y+1)+at(x,y-1))/6;
+ for(let y=0;y<n;y++)for(let x=0;x<n;x++){
+  const nx=(sm(x-1,y)-sm(x+1,y))*bump,ny=(sm(x,y-1)-sm(x,y+1))*bump,l=(-nx*.5-ny*.5+.7)/Math.hypot(nx,ny,1)/.7,i=(y*n+x)*4;
+  for(let k=0;k<3;k++)im.data[i+k]=rgb[k]*(.35+.65*l);im.data[i+3]=255}
+ q.putImageData(im,0,0);return g.createPattern(c,'repeat')
 }
+const grass=tex([98,162,84],1.6),tar=tex([86,86,98],1.3),soft=document.createElement('canvas');
+{soft.width=soft.height=64;const q=soft.getContext('2d'),a=q.createRadialGradient(32,32,4,32,32,32);a.addColorStop(0,'#000a');a.addColorStop(.6,'#0005');a.addColorStop(1,'#0000');q.fillStyle=a;q.fillRect(0,0,64,64)}
+const shade=(px,py,w,h)=>g.drawImage(soft,px-w/2,py-h/2,w,h);
+let bits=[],clock=0;
+function puff(m,y,col,life,vm=0,vy=0,size=.2){if(bits.length<160)bits.push({m,y,col,life,max:life,vm,vy,size})}
+function effects(dt){
+ clock+=dt;
+ if(play&&gas&&Math.random()<.5)puff(x+.5,d-2,'#ddd',.6,Math.random()-.5,v*.5,.25);
+ if(play&&v>2&&Math.abs(x-road(d))>5)puff(x+Math.random()*2-1,d-1.5,'#b89468',.8,Math.random()*2-1,v*.4,.35);
+ if(Math.random()<dt*7)puff(x+Math.random()*30-15,d+Math.random()*25,'#ffd9e8',4,1.5,-1,.13);
+ bits=bits.filter(b=>(b.life-=dt)>0);for(const b of bits){b.m+=b.vm*dt;b.y+=b.vy*dt}
+}
+let grade;
+function makeGrade(){grade=document.createElement('canvas');grade.width=Math.ceil(W);grade.height=Math.ceil(H);const q=grade.getContext('2d');
+ const warm=q.createLinearGradient(0,0,W,H);warm.addColorStop(0,'#ffb34733');warm.addColorStop(.5,'#ff8a6008');warm.addColorStop(1,'#3b4cc033');q.fillStyle=warm;q.fillRect(0,0,W,H);
+ const vg=q.createRadialGradient(W/2,H/2,Math.min(W,H)*.4,W/2,H/2,Math.hypot(W,H)*.6);vg.addColorStop(0,'#0000');vg.addColorStop(1,'#1a0b2e88');q.fillStyle=vg;q.fillRect(0,0,W,H)}
+function car(px,py,col,mine){
+ shade(px+.35*S,py+.4*S,4*S,6*S);shade(px,py,2.5*S,4.4*S);
+ for(const a of [-1.15,.75])for(const b of [-1.4,.7])box(px+a*S,py+b*S,.4*S,.8*S,'#222',3);
+ box(px-S,py-1.9*S,2*S,3.8*S,col,S*.65);
+ box(px-.75*S,py-.95*S,1.5*S,.65*S,'#9fd4f5',S*.2);box(px-.75*S,py+.85*S,1.5*S,.45*S,'#9fd4f5',S*.15);
+ for(const a of [-.75,.35]){box(px+a*S,py-1.82*S,.4*S,.22*S,'#fff3a0',2);box(px+a*S,py+1.6*S,.4*S,.22*S,'#c81e3c',2)}
+ const gl=g.createLinearGradient(px-S,py-2*S,px+S,py+2*S);
+ gl.addColorStop(0,'#bfe4ff99');gl.addColorStop(.35,'#fff0');gl.addColorStop(.52,'#fff7');gl.addColorStop(.62,'#fff0');gl.addColorStop(1,'#0005');
+ box(px-S,py-1.9*S,2*S,3.8*S,gl,S*.65);
+ if(mine)for(let i=0;i<tiers;i++){const ox=px+cake.x*i*.35*S,oy=py+.25*S-cake.y*i*.35*S-i*.12*S;
+  dot(ox,oy,(.95-i*.25)*S,'#3b2340');dot(ox,oy,(.87-i*.25)*S,['#f7a8c0','#fff4ea','#ff8fb1'][i]);if(i===tiers-1)dot(ox,oy,.14*S,'#c81e3c')}
+}
+function tree(px,py,k){shade(px+.6*S,py+.7*S,3.8*S,3.8*S);dot(px+.4*S,py+.4*S,1.2*S,'#0003');dot(px,py,1.2*S,k%3?'#2f6b3d':'#3f7f3a');dot(px-.35*S,py-.35*S,.6*S,'#5c9b52')}
+function house(px,py,k){shade(px+.5*S,py+.7*S,5.5*S,5.5*S);box(px-1.5*S,py-1.5*S,3*S,3*S,['#e98b6d','#7fa7d9','#e9c46a'][k%3],4);box(px-1.5*S,py-.12*S,3*S,.24*S,'#0003',0)}
 function draw(){
  const cy=H*.72,X=m=>W/2+(m-road(d))*S*.6+(m-x)*S*.4,Y=y=>cy-(y-d)*S;
- g.fillStyle='#5f9e58';g.fillRect(0,0,W,H);
+ const move=new DOMMatrix().translate(W/2-(road(d)*.6+x*.4)*S,d*S);grass.setTransform(move);tar.setTransform(move);
+ g.fillStyle=grass;g.fillRect(0,0,W,H);
  for(let y=Math.floor(d/2)*2-16;y<d+H/S+4;y+=2){
   const px=X(road(y));
-  g.fillStyle='#55555f';g.fillRect(px-5.6*S,Y(y+2),11.2*S,2*S+1);
+  g.fillStyle=tar;g.fillRect(px-5.6*S,Y(y+2),11.2*S,2*S+1);
+  for(const e of [-5.9,5.3]){g.fillStyle=y%4===0?'#e4576b':'#fff';g.fillRect(px+e*S,Y(y+2),.6*S,2*S+1)}
   if(y%6===0){g.fillStyle='#fff';g.fillRect(px-2,Y(y+2),4,2*S)}
-  if(y%14===0){for(let k=7.5;k*S<W/2+90;k+=6)for(const s of [-k,k]){g.fillStyle='#2f6b3d';g.beginPath();g.arc(px+s*S,Y(y),1.2*S,0,7);g.fill()}}
+  if(y%14===0){for(let k=8,n=0;k*S<W/2+90;k+=5,n++)for(const side of [-1,1]){const h=Math.abs((y/14*7+n*13+side*3)|0);(h%7===0&&n?house:tree)(px+side*(k+h%3*.5)*S,Y(y+(h%5)*1.4),h)}}
+ }
+ for(let n=Math.floor((d-20)/70);n*70<d+H/S;n++){
+  const wy=n*70+35,wm=road(wy)+(n%2?2.5:-2.5),px=X(wm),py=Y(wy);if(n<1)continue;
+  g.save();g.beginPath();g.ellipse(px,py,2*S,3*S,.3,0,7);g.clip();
+  const sky=g.createLinearGradient(px,py-3*S,px,py+3*S);sky.addColorStop(0,'#6fa8e8cc');sky.addColorStop(.6,'#f4c9d8aa');sky.addColorStop(1,'#ffe2a8aa');
+  g.fillStyle=sky;g.fillRect(px-3*S,py-4*S,6*S,8*S);
+  g.globalAlpha=.35;g.translate(X(x),cy+1.9*S);g.scale(1,-1);car(0,-1.9*S,'#fff');g.restore();
  }
  for(const b of bumps)box(X(road(b.y))-5.6*S,Y(b.y)-.5*S,11.2*S,S,'#ffd166');
  if(goal-d<H/S)box(X(road(goal))-5.6*S,Y(goal),11.2*S,S,'#ff8fb1');
  for(const o of cars)if(Math.abs(o.y-d)<H/S)car(X(road(o.y)+o.lane),Y(o.y),o.col);
- if(safe<=0||Math.floor(safe*8)%2)car(X(x),cy,'#fff');
+ if(safe<=0||Math.floor(safe*8)%2)car(X(x),cy,'#fff',true);
+ for(const b of bits){g.globalAlpha=Math.min(1,b.life/b.max*1.5)*.8;dot(X(b.m),Y(b.y),b.size*S*(2-b.life/b.max),b.col)}
+ g.globalAlpha=.5;for(let i=0;i<4;i++)shade((i*.37*W+clock*12)%(W+300)-150,(i*.31*H+d*S*.5)%(H+300)-150,260,190);g.globalAlpha=1;
+ if(!grade||grade.width!==Math.ceil(W)||grade.height!==Math.ceil(H))makeGrade();g.drawImage(grade,0,0);
  // status and cake
  box(8,8,W-16,44,'#fffffff0',12);g.fillStyle='#3b2340';g.font='bold 15px Trebuchet MS';g.textAlign='left';
- g.fillText(Math.ceil(time)+' s',20,35);g.fillText(Math.max(0,Math.ceil(goal-d))+' m to go',82,35);g.textAlign='right';g.fillText(Math.round(v*3.6)+' km/h',W-20,35);
+ g.fillText('Lv '+level+'  ·  '+Math.ceil(time)+' s',20,35);g.fillText(Math.max(0,Math.ceil(goal-d))+' m to go',135,35);g.textAlign='right';g.fillText(Math.round(v*3.6)+' km/h',W-20,35);
  if(play&&hint>0){box(W/2-150,H*.36,300,44,'#3b2340e6',12);g.fillStyle='#fff';g.textAlign='center';g.fillText(desk?'↑ gas, ↓ brake, ← → steer':'Hold Gas, then drag the pad to steer',W/2,H*.36+28)}
  const m=Math.hypot(cake.x,cake.y),bx=58,by=128;
  box(8,60,100,112,'#fffffff0',12);
@@ -122,8 +175,8 @@ function draw(){
  box(18,156,80,8,'#ddd',4);box(18,156,80*Math.min(1,m),8,m>.7?'#e4576b':'#2f8f6b',4)
 }
 let last=0;
-function loop(t){const dt=Math.min(.033,(t-last)/1000||0);last=t;if(play&&dt){hint-=dt;step(dt)}if(vol){vol.gain.value=play&&!muted?.05:0;eng.frequency.value=55+v*5}draw();requestAnimationFrame(loop)}
-x=2.5;d=v=0;goal=900;time=80;tiers=3;safe=0;cars=[];bumps=[];cake={x:0,y:0};requestAnimationFrame(loop);
+function loop(t){const dt=Math.min(.033,(t-last)/1000||0);last=t;if(play&&dt){hint-=dt;step(dt)}if(vol){vol.gain.value=play&&!muted?.05:0;eng.frequency.value=55+v*5}effects(dt);draw();requestAnimationFrame(loop)}
+x=2.5;d=v=0;goal=900;time=80;tiers=3;safe=0;cars=[];bumps=[];cake={x:0,y:0};label();requestAnimationFrame(loop);
 </script>
 </body>
 </html>
